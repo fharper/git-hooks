@@ -11,32 +11,65 @@
 #
 # Once done, it it magically let you know if your try to commit directly to the
 # main branch of a repository that isn't yours. You'll have the option to
-# continue the commit, or cancel it (default option). To prevent this message
-# for appearing for your personal repositories, add them in the "MY_REPOS"
-# array, one per line within double quotes.
+# continue the commit, or cancel it (default option).
+# A repository is yours when its origin is in your GitHub account (MY_ACCOUNT)
+# and no other remote points to someone else's copy, as a fork has (gh repo
+# clone and gh repo fork add it as "upstream"). For the forks you commit to
+# directly, add them in the "MY_FORKS" array, one per line within double quotes.
 #
 # More information on Git Hooks at
 # https://git-scm.com/book/en/v2/Customizing-Git-Git-Hooks
 #
 
-MY_REPOS=(
-  "your_repo"
-  "your_second_repo"
+MY_ACCOUNT="your_github_username"
+
+MY_FORKS=(
+  "your_fork"
 )
 
-REPO=$(basename "$PWD")
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
 
-if [ $MY_REPOS[(Ie)$REPO] -eq 0 ]; then
-  # prevent commit to local main branch
-  BRANCH=$(git rev-parse --abbrev-ref HEAD)
+if [[ "$BRANCH" != "master" && "$BRANCH" != "main" ]]; then
+  exit 0
+fi
 
-  if [[ "$BRANCH" == "master" || "$BRANCH" == "main" ]]; then
-    echo "You are on branch $BRANCH. Are you sure you want to commit to this branch?"
-    vared -p "Are you sure you want to do that? [y/N]: " -c ANSWER
+# Prints the GitHub owner and name of a remote URL, like "fharper/rain", for
+# SSH and HTTPS URLs alike
+github_repo() {
+  if [[ "$1" =~ 'github\.com[:/]([^/]+)/([^/]+)$' ]]; then
+    echo "$match[1]/${match[2]%.git}"
+  fi
+}
 
-    if [ "$ANSWER" != "y" ] && [ "$ANSWER" != "Y" ] ; then
-      exit 1
+is_mine() {
+  local origin=$(github_repo "$(git remote get-url origin 2>/dev/null)")
+
+  # Not in my GitHub account
+  [[ "${origin%%/*}" == "$MY_ACCOUNT" ]] || return 1
+
+  local remote url
+  for remote in $(git remote); do
+    [[ "$remote" == "origin" ]] && continue
+    url=$(git remote get-url "$remote" 2>/dev/null)
+
+    # A fork: another remote points to someone else's copy. Some of my
+    # repositories have an "upstream" remote set to "null", which isn't one.
+    if [[ -n "$url" && "$url" != "null" && "$(github_repo "$url")" != "$MY_ACCOUNT/"* ]]; then
+      # Mine only if it's in MY_FORKS
+      [[ $MY_FORKS[(Ie)${origin#*/}] -gt 0 ]]
+      return
     fi
+  done
+
+  return 0
+}
+
+if ! is_mine; then
+  echo "You are on branch $BRANCH. Are you sure you want to commit to this branch?"
+  vared -p "Are you sure you want to do that? [y/N]: " -c ANSWER
+
+  if [ "$ANSWER" != "y" ] && [ "$ANSWER" != "Y" ] ; then
+    exit 1
   fi
 fi
 
